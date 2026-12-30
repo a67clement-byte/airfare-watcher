@@ -1,0 +1,53 @@
+name: Daily Flight Matrix
+
+on:
+  schedule:
+    # Elke dag om 07:00 CET (06:00 UTC)
+    - cron: "0 6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flight-matrix-cron
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install requests
+          fi
+
+      - name: Run fetch_flights.py
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+        run: python fetch_flights.py
+
+      - name: Commit updated matrix and SQLite DB
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f output/flight_matrix.json flights.db
+          if git diff --staged --quiet; then
+            echo "Geen wijzigingen om te committen."
+          else
+            git commit -m "chore: update flight matrix [skip ci]"
+            git push
+          fi
