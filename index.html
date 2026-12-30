@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>AMS–CGK Flight Matrix</title>
   <style>
     :root {
@@ -14,6 +17,8 @@
       --best-bg: #dafbe1;
       --best-text: #116329;
       --none-bg: #f6f8fa;
+      --accent: #0969da;
+      --accent-hover: #0550ae;
     }
     body {
       font-family: system-ui, -apple-system, sans-serif;
@@ -29,9 +34,28 @@
       border-radius: 10px;
       padding: 1rem 1.25rem;
       margin-bottom: 1rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
     }
+    .header-main { min-width: 240px; flex: 1; }
     h1 { margin: 0 0 0.35rem; font-size: 1.4rem; }
     .meta { color: var(--muted); font-size: 0.92rem; display: flex; flex-wrap: wrap; gap: 1rem; }
+    .actions { display: flex; align-items: center; gap: 0.5rem; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: 0;
+      border-radius: 6px;
+      padding: 0.45rem 0.8rem;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: default; }
     .table-wrap {
       background: var(--card);
       border: 1px solid var(--border);
@@ -101,8 +125,13 @@
 </head>
 <body>
   <div class="header">
-    <h1>AMS–CGK Flight Matrix</h1>
-    <div class="meta" id="meta">Laden…</div>
+    <div class="header-main">
+      <h1>AMS–CGK Flight Matrix</h1>
+      <div class="meta" id="meta">Laden…</div>
+    </div>
+    <div class="actions">
+      <button type="button" id="refresh-btn" onclick="loadMatrix(true)">Verversen</button>
+    </div>
   </div>
   <div class="table-wrap" id="app"></div>
 
@@ -111,87 +140,100 @@
       style: 'currency', currency: 'EUR', maximumFractionDigits: 0
     }).format(n);
 
-    fetch('./output/flight_matrix.json', { cache: 'no-store' })
-      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(data => {
-        const durations = (data.durations || []).map(String);
-        const matrix = data.matrix || {};
-        const sources = data.cell_sources || {};
-        const carriers = data.cheapest_carriers || {};
+    function loadMatrix(force = false) {
+      const btn = document.getElementById('refresh-btn');
+      if (btn) btn.disabled = true;
 
-        const order = [
-          ...(data.sorted_airlines || []),
-          ...Object.keys(matrix).filter(k =>
-            k !== 'Beste / Goedkoopste' && !(data.sorted_airlines || []).includes(k)
-          )
-        ];
+      const bust = force
+        ? `force=${Date.now()}`
+        : `t=${Math.floor(Date.now() / (1000 * 60 * 15))}`;
 
-        const updated = data.updated_at ? new Date(data.updated_at).toLocaleString('nl-NL') : '-';
-        document.getElementById('meta').innerHTML = `
-          <span><strong>Route:</strong> ${data.route || '-'}</span>
-          <span><strong>Vertrek:</strong> ${data.depart_date || '-'}</span>
-          <span><strong>Pax:</strong> ${data.passengers ?? '-'}</span>
-          <span><strong>Laagste prijs:</strong> ${data.min_price ? fmtEur(data.min_price) : '-'}</span>
-          <span><strong>Update:</strong> ${updated}</span>
-        `;
+      fetch(`./output/flight_matrix.json?${bust}`, { cache: 'no-store' })
+        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(data => {
+          const durations = (data.durations || []).map(String);
+          const matrix = data.matrix || {};
+          const sources = data.cell_sources || {};
+          const carriers = data.cheapest_carriers || {};
 
-        // Bepaal per kolom de laagste prijs uit de airlines (excl. samenvattingsrij)
-        const minPerCol = {};
-        durations.forEach(d => {
-          const vals = order
-            .map(a => matrix[a]?.[d])
-            .filter(v => typeof v === 'number');
-          minPerCol[d] = vals.length ? Math.min(...vals) : null;
+          const order = [
+            ...(data.sorted_airlines || []),
+            ...Object.keys(matrix).filter(k =>
+              k !== 'Beste / Goedkoopste' && !(data.sorted_airlines || []).includes(k)
+            )
+          ];
+
+          const updated = data.updated_at ? new Date(data.updated_at).toLocaleString('nl-NL') : '-';
+          document.getElementById('meta').innerHTML = `
+            <span><strong>Route:</strong> ${data.route || '-'}</span>
+            <span><strong>Vertrek:</strong> ${data.depart_date || '-'}</span>
+            <span><strong>Pax:</strong> ${data.passengers ?? '-'}</span>
+            <span><strong>Laagste prijs:</strong> ${data.min_price ? fmtEur(data.min_price) : '-'}</span>
+            <span><strong>Update:</strong> ${updated}</span>
+          `;
+
+          const minPerCol = {};
+          durations.forEach(d => {
+            const vals = order
+              .map(a => matrix[a]?.[d])
+              .filter(v => typeof v === 'number');
+            minPerCol[d] = vals.length ? Math.min(...vals) : null;
+          });
+
+          let html = '<table><thead><tr><th>Airline</th>';
+          durations.forEach(d => { html += `<th>${d} dgn</th>`; });
+          html += '</tr></thead><tbody>';
+
+          order.forEach(airline => {
+            const row = matrix[airline] || {};
+            const hasAnyPrice = durations.some(d => typeof row[d] === 'number');
+            const badge = hasAnyPrice ? '' : '<span class="badge">geen data</span>';
+
+            html += `<tr><td>${airline}${badge}</td>`;
+            durations.forEach(d => {
+              const val = row[d];
+              const src = sources[`${airline}:${d}`];
+              if (typeof val === 'number') {
+                const isBest = minPerCol[d] !== null && val === minPerCol[d];
+                const title = src ? `Bron: ${src}` : '';
+                html += `<td class="${isBest ? 'best' : ''}" title="${title}">${fmtEur(val)}</td>`;
+              } else {
+                html += `<td class="empty" title="Bron: ${src || 'none'}">–</td>`;
+              }
+            });
+            html += '</tr>';
+          });
+
+          const summaryKey = data.cheapest_row || 'Beste / Goedkoopste';
+          if (matrix[summaryKey]) {
+            html += `<tr class="summary-row"><td>${summaryKey}</td>`;
+            durations.forEach(d => {
+              const val = matrix[summaryKey][d];
+              html += `<td>${typeof val === 'number' ? fmtEur(val) : '–'}</td>`;
+            });
+            html += '</tr>';
+          }
+
+          if (Object.keys(carriers).length) {
+            html += `<tr class="carrier-row"><td>Goedkoopste carrier</td>`;
+            durations.forEach(d => {
+              html += `<td>${carriers[d] || '–'}</td>`;
+            });
+            html += '</tr>';
+          }
+
+          html += '</tbody></table>';
+          document.getElementById('app').innerHTML = html;
+        })
+        .catch(err => {
+          document.getElementById('meta').textContent = 'Fout bij laden: ' + err.message;
+        })
+        .finally(() => {
+          if (btn) btn.disabled = false;
         });
+    }
 
-        let html = '<table><thead><tr><th>Airline</th>';
-        durations.forEach(d => { html += `<th>${d} dgn</th>`; });
-        html += '</tr></thead><tbody>';
-
-        order.forEach(airline => {
-          const row = matrix[airline] || {};
-          const hasAnyPrice = durations.some(d => typeof row[d] === 'number');
-          const badge = hasAnyPrice ? '' : '<span class="badge">geen data</span>';
-
-          html += `<tr><td>${airline}${badge}</td>`;
-          durations.forEach(d => {
-            const val = row[d];
-            const src = sources[`${airline}:${d}`];
-            if (typeof val === 'number') {
-              const isBest = minPerCol[d] !== null && val === minPerCol[d];
-              const title = src ? `Bron: ${src}` : '';
-              html += `<td class="${isBest ? 'best' : ''}" title="${title}">${fmtEur(val)}</td>`;
-            } else {
-              html += `<td class="empty" title="Bron: ${src || 'none'}">–</td>`;
-            }
-          });
-          html += '</tr>';
-        });
-
-        const summaryKey = data.cheapest_row || 'Beste / Goedkoopste';
-        if (matrix[summaryKey]) {
-          html += `<tr class="summary-row"><td>${summaryKey}</td>`;
-          durations.forEach(d => {
-            const val = matrix[summaryKey][d];
-            html += `<td>${typeof val === 'number' ? fmtEur(val) : '–'}</td>`;
-          });
-          html += '</tr>';
-        }
-
-        if (Object.keys(carriers).length) {
-          html += `<tr class="carrier-row"><td>Goedkoopste carrier</td>`;
-          durations.forEach(d => {
-            html += `<td>${carriers[d] || '–'}</td>`;
-          });
-          html += '</tr>';
-        }
-
-        html += '</tbody></table>';
-        document.getElementById('app').innerHTML = html;
-      })
-      .catch(err => {
-        document.getElementById('meta').textContent = 'Fout bij laden: ' + err.message;
-      });
+    loadMatrix(false);
   </script>
 </body>
 </html>
