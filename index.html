@@ -5,25 +5,192 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AMS–CGK Flight Matrix</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
-    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
-    th, td { border: 1px solid #ddd; padding: 0.5rem; text-align: left; }
+    :root {
+      --bg: #f6f8fa;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #57606a;
+      --best-bg: #dafbe1;
+      --best-text: #116329;
+      --none-bg: #f6f8fa;
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 1180px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: var(--text);
+      background: var(--bg);
+    }
+    .header {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    h1 { margin: 0 0 0.35rem; font-size: 1.4rem; }
+    .meta { color: var(--muted); font-size: 0.92rem; display: flex; flex-wrap: wrap; gap: 1rem; }
+    .table-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow-x: auto;
+    }
+    table { border-collapse: collapse; width: 100%; min-width: 760px; }
+    th, td {
+      border-bottom: 1px solid var(--border);
+      border-right: 1px solid #eaeef2;
+      padding: 0.55rem 0.7rem;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    th:first-child, td:first-child {
+      text-align: left;
+      position: sticky;
+      left: 0;
+      background: var(--card);
+      z-index: 1;
+      font-weight: 600;
+    }
+    thead th {
+      background: #f0f3f6;
+      text-align: center;
+      font-weight: 600;
+    }
+    thead th:first-child { text-align: left; z-index: 2; }
+    tr.summary-row td {
+      background: #eef6ff;
+      font-weight: 700;
+    }
+    tr.summary-row td:first-child { background: #eef6ff; }
+    tr.carrier-row td {
+      font-size: 0.85rem;
+      color: var(--muted);
+      background: #fafafa;
+      text-align: center;
+    }
+    tr.carrier-row td:first-child {
+      background: #fafafa;
+      text-align: left;
+      font-weight: 500;
+    }
+    td.best {
+      background: var(--best-bg);
+      color: var(--best-text);
+      font-weight: 700;
+    }
+    td.empty {
+      background: var(--none-bg);
+      color: #8c959f;
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      margin-left: 0.35rem;
+      font-size: 0.7rem;
+      padding: 0.05rem 0.35rem;
+      border-radius: 999px;
+      background: #eaeef2;
+      color: var(--muted);
+      font-weight: 500;
+      vertical-align: middle;
+    }
   </style>
 </head>
 <body>
-  <h1>AMS–CGK Flight Matrix</h1>
-  <p id="status">Laden…</p>
-  <div id="app"></div>
+  <div class="header">
+    <h1>AMS–CGK Flight Matrix</h1>
+    <div class="meta" id="meta">Laden…</div>
+  </div>
+  <div class="table-wrap" id="app"></div>
+
   <script>
+    const fmtEur = n => new Intl.NumberFormat('nl-NL', {
+      style: 'currency', currency: 'EUR', maximumFractionDigits: 0
+    }).format(n);
+
     fetch('./output/flight_matrix.json', { cache: 'no-store' })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(data => {
-        document.getElementById('status').textContent = 'Data geladen.';
-        document.getElementById('app').innerHTML =
-          '<pre>' + JSON.stringify(data.sorted_airlines ?? data, null, 2) + '</pre>';
+        const durations = (data.durations || []).map(String);
+        const matrix = data.matrix || {};
+        const sources = data.cell_sources || {};
+        const carriers = data.cheapest_carriers || {};
+
+        const order = [
+          ...(data.sorted_airlines || []),
+          ...Object.keys(matrix).filter(k =>
+            k !== 'Beste / Goedkoopste' && !(data.sorted_airlines || []).includes(k)
+          )
+        ];
+
+        const updated = data.updated_at ? new Date(data.updated_at).toLocaleString('nl-NL') : '-';
+        document.getElementById('meta').innerHTML = `
+          <span><strong>Route:</strong> ${data.route || '-'}</span>
+          <span><strong>Vertrek:</strong> ${data.depart_date || '-'}</span>
+          <span><strong>Pax:</strong> ${data.passengers ?? '-'}</span>
+          <span><strong>Laagste prijs:</strong> ${data.min_price ? fmtEur(data.min_price) : '-'}</span>
+          <span><strong>Update:</strong> ${updated}</span>
+        `;
+
+        // Bepaal per kolom de laagste prijs uit de airlines (excl. samenvattingsrij)
+        const minPerCol = {};
+        durations.forEach(d => {
+          const vals = order
+            .map(a => matrix[a]?.[d])
+            .filter(v => typeof v === 'number');
+          minPerCol[d] = vals.length ? Math.min(...vals) : null;
+        });
+
+        let html = '<table><thead><tr><th>Airline</th>';
+        durations.forEach(d => { html += `<th>${d} dgn</th>`; });
+        html += '</tr></thead><tbody>';
+
+        order.forEach(airline => {
+          const row = matrix[airline] || {};
+          const hasAnyPrice = durations.some(d => typeof row[d] === 'number');
+          const badge = hasAnyPrice ? '' : '<span class="badge">geen data</span>';
+
+          html += `<tr><td>${airline}${badge}</td>`;
+          durations.forEach(d => {
+            const val = row[d];
+            const src = sources[`${airline}:${d}`];
+            if (typeof val === 'number') {
+              const isBest = minPerCol[d] !== null && val === minPerCol[d];
+              const title = src ? `Bron: ${src}` : '';
+              html += `<td class="${isBest ? 'best' : ''}" title="${title}">${fmtEur(val)}</td>`;
+            } else {
+              html += `<td class="empty" title="Bron: ${src || 'none'}">–</td>`;
+            }
+          });
+          html += '</tr>';
+        });
+
+        const summaryKey = data.cheapest_row || 'Beste / Goedkoopste';
+        if (matrix[summaryKey]) {
+          html += `<tr class="summary-row"><td>${summaryKey}</td>`;
+          durations.forEach(d => {
+            const val = matrix[summaryKey][d];
+            html += `<td>${typeof val === 'number' ? fmtEur(val) : '–'}</td>`;
+          });
+          html += '</tr>';
+        }
+
+        if (Object.keys(carriers).length) {
+          html += `<tr class="carrier-row"><td>Goedkoopste carrier</td>`;
+          durations.forEach(d => {
+            html += `<td>${carriers[d] || '–'}</td>`;
+          });
+          html += '</tr>';
+        }
+
+        html += '</tbody></table>';
+        document.getElementById('app').innerHTML = html;
       })
       .catch(err => {
-        document.getElementById('status').textContent = 'Kon JSON niet laden: ' + err.message;
+        document.getElementById('meta').textContent = 'Fout bij laden: ' + err.message;
       });
   </script>
 </body>
